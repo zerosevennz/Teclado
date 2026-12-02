@@ -1,6 +1,7 @@
 package com.atalhosgodot
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,18 +12,21 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
+import android.text.InputType
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -32,17 +36,105 @@ import rikka.shizuku.Shizuku
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-// Códigos de tecla do Android:
-// CTRL_ESQ=113  SHIFT_ESQ=59  A=29  C=31  CIMA=19  BAIXO=20  F2=132
+@Suppress("DEPRECATION")
+fun Context.overlayRodando(): Boolean {
+    val servicos = getSystemService(ActivityManager::class.java).getRunningServices(Int.MAX_VALUE)
+    return servicos.any { it.service.className == OverlayService::class.java.name }
+}
+
+// Lista de atalhos: guardada como texto, uma linha por botão ("Rótulo;TECLAS").
 object Atalhos {
-    val lista = listOf(
-        "Ctrl+A" to "input keycombination 113 29",
-        "F2" to "input keyevent 132",
-        "Ctrl+↑" to "input keycombination 113 19",
-        "Ctrl+↓" to "input keycombination 113 20",
-        "Ctrl+Shift+C" to "input keycombination 113 59 31",
-        "F12" to "input keyevent 58"
-    )
+    const val PADRAO = "# Rótulo;Teclas\n" +
+        "Ctrl+A;CTRL+A\n" +
+        "F2;F2\n" +
+        "Ctrl+↑;CTRL+UP\n" +
+        "Ctrl+↓;CTRL+DOWN\n" +
+        "Ctrl+Shift+C;CTRL+SHIFT+C\n"
+
+    // Nome da tecla -> código de tecla do Android
+    private val CODIGOS: Map<String, Int> = buildMap {
+        put("CTRL", 113); put("CONTROL", 113)
+        put("SHIFT", 59)
+        put("ALT", 57)
+        put("META", 117); put("WIN", 117)
+        for (c in 'A'..'Z') put(c.toString(), 29 + (c - 'A'))
+        for (d in 0..9) put(d.toString(), 7 + d)
+        for (f in 1..12) put("F$f", 130 + f)
+        put("UP", 19); put("CIMA", 19)
+        put("DOWN", 20); put("BAIXO", 20)
+        put("LEFT", 21); put("ESQUERDA", 21)
+        put("RIGHT", 22); put("DIREITA", 22)
+        put("ENTER", 66)
+        put("ESC", 111); put("ESCAPE", 111)
+        put("TAB", 61)
+        put("SPACE", 62); put("ESPACO", 62)
+        put("BACKSPACE", 67)
+        put("DEL", 112); put("DELETE", 112)
+        put("HOME", 122); put("END", 123)
+        put("PAGEUP", 92); put("PAGEDOWN", 93)
+        put("INSERT", 124)
+        put("MINUS", 69); put("EQUALS", 70)
+        put("LBRACKET", 71); put("RBRACKET", 72)
+        put("BACKSLASH", 73); put("SEMICOLON", 74)
+        put("APOSTROPHE", 75); put("SLASH", 76)
+        put("COMMA", 55); put("PERIOD", 56)
+        put("GRAVE", 68)
+        put("PLUS", 81); put("MAIS", 81)
+    }
+
+    // "CTRL+SHIFT+C" -> "input keycombination 113 59 31" (ou null se houver tecla desconhecida)
+    fun converter(teclas: String): String? {
+        val nomes = teclas.split("+").map { it.trim().uppercase() }.filter { it.isNotEmpty() }
+        if (nomes.isEmpty()) return null
+        val codigos = nomes.map { CODIGOS[it] ?: return null }
+        return if (codigos.size == 1) {
+            "input keyevent ${codigos[0]}"
+        } else {
+            "input keycombination ${codigos.joinToString(" ")}"
+        }
+    }
+
+    // Lê o texto e devolve (lista de rótulo->comando, lista de erros)
+    fun analisar(texto: String): Pair<List<Pair<String, String>>, List<String>> {
+        val itens = mutableListOf<Pair<String, String>>()
+        val erros = mutableListOf<String>()
+        texto.replace("\uFEFF", "").lines().forEachIndexed { idx, bruto ->
+            val linha = bruto.trim()
+            if (linha.isEmpty() || linha.startsWith("#")) return@forEachIndexed
+            val sep = if (linha.contains(';')) linha.lastIndexOf(';') else linha.lastIndexOf(',')
+            if (sep <= 0) {
+                erros.add("Linha ${idx + 1}: falta o ; entre o rótulo e as teclas")
+                return@forEachIndexed
+            }
+            val rotulo = linha.substring(0, sep).trim().trim('"').trim()
+            val teclas = linha.substring(sep + 1).trim().trim('"').trim()
+            if (idx == 0 && teclas.equals("teclas", ignoreCase = true)) return@forEachIndexed
+            if (rotulo.isEmpty()) {
+                erros.add("Linha ${idx + 1}: rótulo vazio")
+                return@forEachIndexed
+            }
+            val comando = converter(teclas)
+            if (comando == null) {
+                erros.add("Linha ${idx + 1}: tecla desconhecida em \"$teclas\"")
+            } else {
+                itens.add(rotulo to comando)
+            }
+        }
+        return itens to erros
+    }
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("atalhos", Context.MODE_PRIVATE)
+
+    fun texto(ctx: Context): String = prefs(ctx).getString("lista", PADRAO) ?: PADRAO
+
+    fun salvar(ctx: Context, texto: String) {
+        prefs(ctx).edit().putString("lista", texto).apply()
+    }
+
+    fun lista(ctx: Context): List<Pair<String, String>> {
+        val itens = analisar(texto(ctx)).first
+        return if (itens.isEmpty()) analisar(PADRAO).first else itens
+    }
 }
 
 object Shell {
@@ -86,14 +178,56 @@ object Shell {
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
+    private var editor: EditText? = null
+    private var editando = false
 
     private val aoReceberPermissao =
         Shizuku.OnRequestPermissionResultListener { _, _ -> runOnUiThread { atualizar() } }
     private val aoConectar = Shizuku.OnBinderReceivedListener { runOnUiThread { atualizar() } }
     private val aoDesconectar = Shizuku.OnBinderDeadListener { runOnUiThread { atualizar() } }
 
+    companion object {
+        const val PEDIR_IMPORTAR = 41
+        const val PEDIR_EXPORTAR = 42
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        mostrarPrincipal()
+
+        Shizuku.addBinderReceivedListenerSticky(aoConectar)
+        Shizuku.addBinderDeadListener(aoDesconectar)
+        Shizuku.addRequestPermissionResultListener(aoReceberPermissao)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        atualizar()
+    }
+
+    override fun onDestroy() {
+        Shizuku.removeBinderReceivedListener(aoConectar)
+        Shizuku.removeBinderDeadListener(aoDesconectar)
+        Shizuku.removeRequestPermissionResultListener(aoReceberPermissao)
+        super.onDestroy()
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        if (editando) mostrarPrincipal() else super.onBackPressed()
+    }
+
+    private fun LinearLayout.botao(rotulo: String, acao: () -> Unit) {
+        addView(Button(context).apply {
+            text = rotulo
+            isAllCaps = false
+            setOnClickListener { acao() }
+        })
+    }
+
+    private fun mostrarPrincipal() {
+        editando = false
+        editor = null
 
         val coluna = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -111,15 +245,7 @@ class MainActivity : Activity() {
         }
         coluna.addView(status)
 
-        fun botao(rotulo: String, acao: () -> Unit) {
-            coluna.addView(Button(this).apply {
-                text = rotulo
-                isAllCaps = false
-                setOnClickListener { acao() }
-            })
-        }
-
-        botao("1) Permitir exibir sobre outros apps") {
+        coluna.botao("1) Permitir exibir sobre outros apps") {
             if (!Settings.canDrawOverlays(this)) {
                 startActivity(
                     Intent(
@@ -130,13 +256,13 @@ class MainActivity : Activity() {
             }
         }
 
-        botao("2) Abrir o Shizuku") {
+        coluna.botao("2) Abrir o Shizuku") {
             val i = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
             if (i != null) startActivity(i)
             else Toast.makeText(this, "Shizuku não está instalado", Toast.LENGTH_LONG).show()
         }
 
-        botao("3) Autorizar este app no Shizuku") {
+        coluna.botao("3) Autorizar este app no Shizuku") {
             try {
                 if (Shizuku.pingBinder()) Shizuku.requestPermission(1)
                 else Toast.makeText(this, "Inicie o Shizuku primeiro", Toast.LENGTH_LONG).show()
@@ -145,7 +271,7 @@ class MainActivity : Activity() {
             }
         }
 
-        botao("4) Mostrar botões flutuantes") {
+        coluna.botao("4) Mostrar botões flutuantes") {
             if (!Settings.canDrawOverlays(this)) {
                 Toast.makeText(this, "Falta o passo 1", Toast.LENGTH_LONG).show()
             } else {
@@ -153,27 +279,127 @@ class MainActivity : Activity() {
             }
         }
 
-        botao("Esconder botões flutuantes") {
+        coluna.botao("Esconder botões flutuantes") {
             stopService(Intent(this, OverlayService::class.java))
         }
 
+        coluna.botao("Editar / importar atalhos") { mostrarEditor() }
+
         setContentView(ScrollView(this).apply { addView(coluna) })
-
-        Shizuku.addBinderReceivedListenerSticky(aoConectar)
-        Shizuku.addBinderDeadListener(aoDesconectar)
-        Shizuku.addRequestPermissionResultListener(aoReceberPermissao)
-    }
-
-    override fun onResume() {
-        super.onResume()
         atualizar()
     }
 
-    override fun onDestroy() {
-        Shizuku.removeBinderReceivedListener(aoConectar)
-        Shizuku.removeBinderDeadListener(aoDesconectar)
-        Shizuku.removeRequestPermissionResultListener(aoReceberPermissao)
-        super.onDestroy()
+    private fun mostrarEditor() {
+        editando = true
+
+        val coluna = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(24), dp(16), dp(24))
+        }
+
+        coluna.addView(TextView(this).apply {
+            text = "Editar atalhos"
+            textSize = 24f
+        })
+
+        coluna.addView(TextView(this).apply {
+            text = "Uma linha por botão, no formato Rótulo;Teclas\n" +
+                "Exemplos: Desfazer;CTRL+Z   ou   Copiar nó;CTRL+SHIFT+C\n" +
+                "Separe as teclas com +. Aceitas: CTRL, SHIFT, ALT, A-Z, 0-9, F1-F12, " +
+                "UP, DOWN, LEFT, RIGHT, ENTER, ESC, TAB, SPACE, BACKSPACE, DELETE, HOME, END, " +
+                "PAGEUP, PAGEDOWN, PLUS.\n" +
+                "Linhas que começam com # são ignoradas."
+            textSize = 13f
+            setPadding(0, dp(8), 0, dp(8))
+        })
+
+        val campo = EditText(this).apply {
+            setText(Atalhos.texto(this@MainActivity))
+            typeface = Typeface.MONOSPACE
+            textSize = 14f
+            gravity = Gravity.TOP or Gravity.START
+            minLines = 8
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setHorizontallyScrolling(false)
+        }
+        editor = campo
+        coluna.addView(campo)
+
+        coluna.botao("Salvar") { salvarEditor() }
+
+        coluna.botao("Importar de arquivo (.csv / .txt)") {
+            @Suppress("DEPRECATION")
+            startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                },
+                PEDIR_IMPORTAR
+            )
+        }
+
+        coluna.botao("Exportar para arquivo") {
+            @Suppress("DEPRECATION")
+            startActivityForResult(
+                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TITLE, "atalhos.txt")
+                },
+                PEDIR_EXPORTAR
+            )
+        }
+
+        coluna.botao("Restaurar padrão (depois toque em Salvar)") {
+            campo.setText(Atalhos.PADRAO)
+        }
+
+        coluna.botao("Voltar") { mostrarPrincipal() }
+
+        setContentView(ScrollView(this).apply { addView(coluna) })
+    }
+
+    private fun salvarEditor() {
+        val t = editor?.text?.toString() ?: return
+        val (itens, erros) = Atalhos.analisar(t)
+        if (erros.isNotEmpty()) {
+            Toast.makeText(this, erros.take(3).joinToString("\n"), Toast.LENGTH_LONG).show()
+            return
+        }
+        if (itens.isEmpty()) {
+            Toast.makeText(this, "Nenhum atalho válido na lista", Toast.LENGTH_LONG).show()
+            return
+        }
+        Atalhos.salvar(this, t)
+        if (overlayRodando()) {
+            startForegroundService(
+                Intent(this, OverlayService::class.java).setAction("RECARREGAR")
+            )
+        }
+        Toast.makeText(this, "Salvo: ${itens.size} atalhos", Toast.LENGTH_SHORT).show()
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) return
+        try {
+            if (requestCode == PEDIR_IMPORTAR) {
+                val t = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: return
+                editor?.setText(t.replace("\uFEFF", ""))
+                Toast.makeText(this, "Arquivo carregado. Confira e toque em Salvar.", Toast.LENGTH_LONG).show()
+            } else if (requestCode == PEDIR_EXPORTAR) {
+                val t = editor?.text?.toString() ?: Atalhos.texto(this)
+                contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(t) }
+                Toast.makeText(this, "Arquivo exportado", Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: Throwable) {
+            Toast.makeText(this, "Erro: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun atualizar() {
@@ -194,6 +420,10 @@ class OverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(1, criarNotificacao())
+        if (intent?.action == "RECARREGAR") {
+            raiz?.let { try { wm.removeView(it) } catch (e: Throwable) { } }
+            raiz = null
+        }
         if (raiz == null) mostrar()
         return START_STICKY
     }
@@ -244,7 +474,7 @@ class OverlayService : Service() {
 
         val teclas = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        for ((rotulo, comando) in Atalhos.lista) {
+        for ((rotulo, comando) in Atalhos.lista(this)) {
             teclas.addView(Button(this).apply {
                 text = rotulo
                 isAllCaps = false
@@ -273,6 +503,18 @@ class OverlayService : Service() {
             setOnClickListener { stopSelf() }
         }, LinearLayout.LayoutParams(dp(110), dp(40)))
 
+        // Se houver muitos botões, a lista rola em vez de sair da tela
+        val alturaMax = (resources.displayMetrics.heightPixels * 0.6).toInt()
+        val rolagem = object : ScrollView(this) {
+            override fun onMeasure(larg: Int, alt: Int) {
+                super.onMeasure(
+                    larg,
+                    View.MeasureSpec.makeMeasureSpec(alturaMax, View.MeasureSpec.AT_MOST)
+                )
+            }
+        }
+        rolagem.addView(teclas)
+
         val alca = TextView(this).apply {
             text = "☰ Atalhos"
             setTextColor(Color.WHITE)
@@ -290,6 +532,20 @@ class OverlayService : Service() {
         alca.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
+                    toqueX = e.rawX
+                    toqueY = e.rawY
+                    iniX = params.x
+                    iniY = params.y
+                    moveu = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (e.rawX - toqueX).toInt()
+                    val dy = (e.rawY - toqueY).toInt()
+                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) moveu = true
+                    if (moveu) {
+                        params.x = iniX + dx
+                        params.y = iniY + dy
+                        wm.updateViewLayout(coluna, p        MotionEvent.ACTION_DOWN -> {
                     toqueX = e.rawX
                     toqueY = e.rawY
                     iniX = params.x
