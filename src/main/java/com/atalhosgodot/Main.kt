@@ -40,7 +40,8 @@ object Atalhos {
         "F2" to "input keyevent 132",
         "Ctrl+↑" to "input keycombination 113 19",
         "Ctrl+↓" to "input keycombination 113 20",
-        "Ctrl+Shift+C" to "input keycombination 113 59 31"
+        "Ctrl+Shift+C" to "input keycombination 113 59 31",
+        "F12" to "input keyevent 58"
     )
 }
 
