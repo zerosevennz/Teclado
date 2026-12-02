@@ -26,6 +26,17 @@
             android:name=".OverlayService"
             android:exported="false" />
 
+        <service
+            android:name=".AtalhosTile"
+            android:exported="true"
+            android:icon="@android:drawable/ic_menu_edit"
+            android:label="Atalhos Godot"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
